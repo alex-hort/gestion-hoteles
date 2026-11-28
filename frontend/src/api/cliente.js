@@ -2,7 +2,7 @@ import axios from "axios";
 
 export const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:9090/api";
 
-const cliente = axios.create({ baseURL: BASE_URL, timeout: 10000 });
+const cliente = axios.create({ baseURL: BASE_URL, timeout: 60000 });
 
 // ---------------------------------------------------------------- sesión (JWT)
 // "Recordarme" guarda la sesión en localStorage (sobrevive al cerrar el navegador); si no, en sessionStorage.
