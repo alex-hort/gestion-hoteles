@@ -1,0 +1,9 @@
+target/
+.idea/
+*.iml
+.vscode/
+data/
+
+# Variables de entorno con credenciales
+.env
+uploads/

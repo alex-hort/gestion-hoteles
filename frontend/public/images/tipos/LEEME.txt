@@ -1,0 +1,4 @@
+Coloque aquí fotos verticales (idealmente 900x1200 px) de cada tipo de habitación para la portada:
+  sencilla.jpg, doble.jpg, familiar.jpg, suite.jpg
+El nombre es el del tipo en minúsculas, sin acentos y con guiones en lugar de espacios.
+Si una foto no existe, la portada usa automáticamente una imagen genérica.
