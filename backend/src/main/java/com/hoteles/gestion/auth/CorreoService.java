@@ -16,6 +16,11 @@ import org.springframework.web.util.HtmlUtils;
 import com.hoteles.gestion.pagos.dto.Recibo;
 
 import java.io.UnsupportedEncodingException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.time.LocalDate;
@@ -36,21 +41,34 @@ public class CorreoService {
     private final ObjectProvider<JavaMailSender> mailSender;
     private final String remitente;
     private final String nombreRemitente;
+    private final String brevoKey;
+    private final String brevoRemitente;
+    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     public CorreoService(ObjectProvider<JavaMailSender> mailSender,
                          @Value("${spring.mail.username:}") String remitente,
-                         @Value("${app.correo.remitente-nombre:Hotel Paraíso}") String nombreRemitente) {
+                         @Value("${app.correo.remitente-nombre:Hotel Paraíso}") String nombreRemitente,
+                         @Value("${BREVO_API_KEY:}") String brevoKey,
+                         @Value("${BREVO_REMITENTE:}") String brevoRemitente) {
+        this.brevoKey = brevoKey;
+        this.brevoRemitente = brevoRemitente;
         this.mailSender = mailSender;
         this.remitente = remitente;
         this.nombreRemitente = nombreRemitente;
     }
 
     public boolean configurado() {
-        return remitente != null && !remitente.isBlank() && mailSender.getIfAvailable() != null;
+        return brevoConfigurado() || (remitente != null && !remitente.isBlank() && mailSender.getIfAvailable() != null);
     }
 
     /** @return true si el correo se envió; false si no hay Gmail configurado o falló (el enlace queda en el log). */
     public boolean enviarVerificacion(Usuario u, String enlace, int horasValidez) {
+        if (brevoConfigurado()) {
+            boolean ok = enviarPorBrevo(u.getCorreo(), "Confirme su cuenta · " + nombreRemitente,
+                    textoPlano(u, enlace, horasValidez), html(u, enlace, horasValidez));
+            if (!ok) log.warn("Enlace de verificación para {}: {}", u.getCorreo(), enlace);
+            return ok;
+        }
         if (!configurado()) {
             log.warn("""
 
@@ -75,6 +93,61 @@ public class CorreoService {
             log.error("No se pudo enviar el correo de verificación a {}: {}. Enlace: {}", u.getCorreo(), e.getMessage(), enlace);
             return false;
         }
+    }
+
+    private boolean brevoConfigurado() {
+        return brevoKey != null && !brevoKey.isBlank() && brevoRemitente != null && !brevoRemitente.isBlank();
+    }
+
+    /** Envío por la API HTTP de Brevo (puerto 443): funciona en Render gratis, que bloquea SMTP. */
+    private boolean enviarPorBrevo(String para, String asunto, String texto, String html) {
+        try {
+            String json = "{\"sender\":{\"name\":" + js(nombreRemitente) + ",\"email\":" + js(brevoRemitente.trim()) + "},"
+                    + "\"to\":[{\"email\":" + js(para) + "}],"
+                    + "\"subject\":" + js(asunto) + ","
+                    + "\"htmlContent\":" + js(html) + ","
+                    + "\"textContent\":" + js(texto) + "}";
+            HttpRequest req = HttpRequest.newBuilder(URI.create("https://api.brevo.com/v3/smtp/email"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("api-key", brevoKey.trim())
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json))
+                    .build();
+            HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() / 100 == 2) {
+                log.info("Correo «{}» enviado a {} (Brevo)", asunto, para);
+                return true;
+            }
+            log.error("Brevo rechazó el correo «{}» para {}: HTTP {} {}", asunto, para, resp.statusCode(), resp.body());
+            return false;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            log.error("Envío por Brevo interrumpido para {}", para);
+            return false;
+        } catch (Exception ex) {
+            log.error("No se pudo enviar «{}» a {} por Brevo: {}", asunto, para, ex.getMessage());
+            return false;
+        }
+    }
+
+    private static String js(String s) {
+        if (s == null) return "\"\"";
+        StringBuilder b = new StringBuilder("\"");
+        for (char c : s.toCharArray()) {
+            switch (c) {
+                case '"' -> b.append("\\\"");
+                case '\\' -> b.append("\\\\");
+                case '\n' -> b.append("\\n");
+                case '\r' -> b.append("\\r");
+                case '\t' -> b.append("\\t");
+                default -> {
+                    if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
+                    else b.append(c);
+                }
+            }
+        }
+        return b.append('"').toString();
     }
 
     private String textoPlano(Usuario u, String enlace, int horas) {
@@ -126,6 +199,9 @@ public class CorreoService {
 
     /** @return true si se envió; false si no hay Gmail configurado o falló (se deja constancia en la consola). */
     private boolean enviar(String para, String asunto, String texto, String html, String resumenConsola) {
+        if (brevoConfigurado()) {
+            return enviarPorBrevo(para, asunto, texto, html);
+        }
         if (!configurado()) {
             log.warn("""
 
